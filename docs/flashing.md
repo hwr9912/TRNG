@@ -11,4 +11,4 @@
 | ESP32-C5 | `espflash flash --chip esp32c5 --port COM8 esp32c5.elf` |
 | ESP32-C6 | `espflash flash --chip esp32c6 --port COM8 esp32c6.elf` |
 
-烧录完成后打开桌面采样台，刷新或选择设备，点击“生成随机数”。默认应显示 20 个生成值，导出的 CSV 包含一行表头和 20 行数据。
+烧录完成后打开桌面采样台，刷新或选择设备，点击“生成随机数”。默认应显示 20 个生成值，导出的 CSV 为一行，以英文逗号分隔这 20 个数值。
