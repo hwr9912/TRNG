@@ -14,15 +14,14 @@ bench = false
 test = false
 bench = false
 
+[features]
+default = ["esp32c6"]
+esp32c6 = ["esp-hal/esp32c6", "esp-bootloader-esp-idf/esp32c6"]
+esp32c5 = ["esp-hal/esp32c5", "esp-bootloader-esp-idf/esp32c5"]
+
 [dependencies]
-esp-hal = { version = "~1.3.0", features = [
-    "esp32c6", "unstable",
-] }
-
-
-esp-bootloader-esp-idf = { version = "0.7.0", features = [
-    "esp32c6",
-] }
+esp-hal = { version = "~1.3.0", features = ["unstable"] }
+esp-bootloader-esp-idf = "0.7.0"
 
 critical-section = "1.2.0"
 

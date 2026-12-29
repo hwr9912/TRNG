@@ -1,6 +1,10 @@
 # Keep compilation settings in this file and user/runtime settings in `esp-config.toml`.
 include = ["esp-config.toml"]
 
+[alias]
+build-c5 = ["build", "--release", "--locked", "--no-default-features", "--features", "esp32c5", "--target-dir", "target/esp32c5"]
+flash-c5 = ["run", "--release", "--locked", "--no-default-features", "--features", "esp32c5", "--target-dir", "target/esp32c5", "--config", "target.riscv32imac-unknown-none-elf.runner='espflash flash --chip esp32c5'"]
+
 [target.riscv32imac-unknown-none-elf]
 runner = "espflash flash --monitor --chip esp32c6"
 

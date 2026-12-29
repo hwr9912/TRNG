@@ -40,7 +40,11 @@ fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default());
     let _source = TrngSource::new(p.RNG, p.ADC1);
     let rng = Trng::try_new().unwrap();
-    let mut usb = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO13, p.GPIO12, Config::default()).unwrap();
+    #[cfg(feature = "esp32c6")]
+    let (dp, dm) = (p.GPIO13, p.GPIO12);
+    #[cfg(feature = "esp32c5")]
+    let (dp, dm) = (p.GPIO14, p.GPIO13);
+    let mut usb = UsbSerialJtag::new(p.USB_DEVICE, dp, dm, Config::default()).unwrap();
     let mut command = [0];
     loop {
         if matches!(usb.read(&mut command), Ok(1)) && command[0] == b'R' {

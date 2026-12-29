@@ -1,4 +1,4 @@
-"""Package prebuilt Windows and WebAssembly release targets into portable archives."""
+"""Package desktop applications and prebuilt ESP32-C5/C6 firmware for release."""
 import base64
 import hashlib
 import plistlib
@@ -52,8 +52,15 @@ def main():
         member(archive, prefix + "Resources/index.html", page.encode())
         member(archive, prefix + "Resources/Sampler.icns", (HERE / "assets/esp32c6.icns").read_bytes())
         member(archive, prefix + "Resources/favicon.ico", (HERE / "assets/esp32c6.ico").read_bytes())
+    firmware = OUT / f"ESP32-TRNG-{VERSION}-Firmware.zip"
+    target = HERE.parent / "target"
+    elf = Path("riscv32imac-unknown-none-elf/release/TRNG")
+    with ZipFile(firmware, "w") as archive:
+        member(archive, "esp32c5.elf", (target / "esp32c5" / elf).read_bytes())
+        member(archive, "esp32c6.elf", (target / elf).read_bytes())
+        member(archive, "README.md", (HERE.parent / "docs/flashing.md").read_bytes())
     checksums = []
-    for path in (windows, mac):
+    for path in (windows, mac, firmware):
         with ZipFile(path) as archive:
             assert archive.testzip() is None
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
