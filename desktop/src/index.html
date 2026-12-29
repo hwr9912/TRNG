@@ -1,0 +1,168 @@
+﻿<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ESP32-C6 · 随机数采样台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4ee;color:#172f2b;font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{max-width:1040px;margin:auto;padding:5vh 24px}header{border-bottom:2px solid #153c32;padding-bottom:18px}h1{margin:4px 0;font-size:clamp(30px,5vw,52px);letter-spacing:-.05em}small,.hint{color:#536963}section{margin-top:20px;background:#fffefa;border:1px solid #cad4cb;border-radius:12px;padding:22px}button,select{font:inherit;border:1px solid #a7b9ae;background:white;color:#193b31;border-radius:6px;padding:8px 14px}button{cursor:pointer}button.primary{background:#174c40;color:white;border-color:#174c40}button:disabled{opacity:.48;cursor:default}.controls,.metrics,.heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.metrics{gap:30px;margin-top:18px}.metrics strong{display:block;font:600 25px/1.4 Consolas,monospace}.heading{justify-content:space-between}h2{font-size:21px;margin:0}canvas{width:100%;height:230px;display:block;margin-top:15px}p{margin:12px 0 0}#result{font-weight:650}#status{min-height:1.6em}
+</style><main><header><small>ESP32-C6 / USB</small><h1>随机数采样台</h1></header>
+<section><form id="settings"><div class="controls"><label>设备 <select id="ports"></select></label><button type="button" id="refresh">刷新设备</button></div>
+<p class="controls"><label>输出分布 <select id="mode"><option value="uniform">连续均匀分布</option><option value="normal">正态分布</option></select></label>
+<label><span id="firstLabel">下限</span> <input id="first" type="number" step="any" required value="0"></label>
+<label><span id="secondLabel">上限</span> <input id="second" type="number" step="any" required value="1"></label>
+<label>生成数量 <input id="quantity" type="number" min="1" max="1000000" step="1" required value="16384" title="1 至 1,000,000 个"></label>
+<button class="primary" id="capture" disabled>生成随机数</button></p></form><p role="status" id="status">正在查找设备…</p></section>
+<section><div class="heading"><h2>生成值分布</h2><button id="csv" disabled>导出生成值 CSV</button></div>
+<p id="batch">等待生成</p><canvas id="outputChart" aria-label="生成值频数直方图"></canvas>
+<small>横轴为生成值，纵轴为每组出现次数。正态图两端包含超出四倍标准差的样本。</small>
+<p id="stats"></p><p id="fit" aria-live="polite"></p></section>
+<section><div class="heading"><h2>字节频数分布</h2><button id="save" disabled>保存原始样本</button></div>
+<canvas id="chart" aria-label="0 至 255 各字节出现次数，虚线表示理论频数"></canvas><small>横轴为字节值，纵轴为出现次数。虚线为均匀分布的理论频数。</small>
+<div class="metrics"><div><small>样本字节数</small><strong id="size">—</strong></div><div><small>字节均值</small><strong id="mean">—</strong></div><div><small>比特 1 占比</small><strong id="ones">—</strong></div><div><small>卡方统计量</small><strong id="chi">—</strong></div></div>
+<p id="result" aria-live="polite">等待采样</p><small>以独立、等概率字节为假设，自由度 255，显著性水平 5%。该检验评估字节频率，无法单独证明独立性或真随机性。</small></section></main>
+<style>input{font:inherit;width:8em;padding:8px;border:1px solid #a7b9ae;border-radius:6px;color:#193b31}#outputChart{height:210px}</style>
+<script>
+const el = id => document.getElementById(id);
+let sample, counts, busy = false;
+async function request(url, options) {
+  if (window.macSerial) return window.macSerial.request(url);
+  const response = await fetch(url, options);
+  if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+async function refresh(event) {
+  const select = el('ports'), previous = select.value;
+  try {
+    if (window.macSerial && event?.isTrusted) await window.macSerial.choose();
+    const text = await (await request('/ports')).text();
+    const ports = text.split('\n').filter(Boolean);
+    select.replaceChildren(...ports.map(port => new Option(port,port)));
+    if (ports.includes(previous)) select.value = previous;
+    el('status').textContent = ports.length ? '设备就绪，可以生成随机数。' : window.macSerial ? '连接开发板后，点击“选择设备”并授权串口。' : '未找到设备。请连接开发板的原生 USB 口，然后刷新。';
+  } catch (e) { select.replaceChildren(); el('status').textContent = e.message; }
+  el('capture').disabled = !select.value;
+}
+function draw() {
+  const canvas = el('chart'), ctx = canvas.getContext('2d'), width = canvas.clientWidth, height = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale; canvas.height = height * scale; ctx.scale(scale,scale);
+  const left = 40, right = width - 15, bottom = height - 25, top = 12;
+  const expected = sample ? sample.length/256 : 256;
+  const max = counts ? Math.max(1,...counts,Math.ceil(expected)) : 320;
+  const y = n => bottom - n/max*(bottom-top);
+  ctx.font = '12px Consolas, monospace';
+  for (const n of [0,max/2,max]) {
+    ctx.fillStyle='#536963';ctx.fillText(n,1,y(n)+4);
+    ctx.fillStyle='#dce5df';ctx.fillRect(left,y(n),right-left,1);
+  }
+  const step = (right-left)/256;
+  if(counts) counts.forEach((n,i) => {ctx.fillStyle='#287764';ctx.fillRect(left+i*step,y(n),Math.max(step-.4,.5),bottom-y(n));});
+  ctx.strokeStyle='#a75620';ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(left,y(expected));ctx.lineTo(right,y(expected));ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#536963';for(const n of [0,64,128,192,255])ctx.fillText(n,left+n*step-5,height-4);
+}
+function display(bytes) {
+  const histogram = new Uint32Array(256);
+  let sum=0, bits=0;
+  for (const value of bytes) {
+    histogram[value]++; sum+=value;
+    for(let v=value;v;v &= v-1) bits++;
+  }
+  const expected=bytes.length/256;
+  const statistic = histogram.reduce((total,n)=>total+(n-expected)**2/expected,0);
+  counts=histogram; sample=bytes; draw();
+  el('size').textContent=bytes.length.toLocaleString();
+  el('mean').textContent=(sum/bytes.length).toFixed(3);
+  el('ones').textContent=(100*bits/(bytes.length*8)).toFixed(3)+'%';
+  el('chi').textContent=statistic.toFixed(3);
+  el('result').textContent=expected<5?'原始字节不足 1,280 个，暂不判定分布。':statistic>293.2478350807012?'本批字节频数显著偏离均匀分布。':'本批字节频数与离散均匀分布相容。';
+  el('save').disabled=false;
+}
+const presets={uniform:['0','1'],normal:['0','1']};
+let activeMode='uniform', generated;
+el('mode').onchange=()=>{
+  presets[activeMode]=[el('first').value,el('second').value];
+  activeMode=el('mode').value;
+  const normal=activeMode==='normal';
+  el('firstLabel').textContent=normal?'均值 μ':'下限';
+  el('secondLabel').textContent=normal?'标准差 σ':'上限';
+  [el('first').value,el('second').value]=presets[activeMode];
+};
+// Standard normal CDF approximation, maximum absolute error below 8e-8.
+function normalCdf(z) {
+  const x=Math.abs(z), t=1/(1+0.2316419*x);
+  const tail=Math.exp(-x*x/2)/Math.sqrt(2*Math.PI)*t*
+    (0.319381530+t*(-0.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));
+  return z<0?tail:1-tail;
+}
+const fmt=x=>Number(x.toPrecision(6)).toString();
+function drawOutput(){
+  const c=el('outputChart'),w=c.clientWidth,h=c.clientHeight,d=window.devicePixelRatio||1;
+  c.width=w*d;c.height=h*d;
+  const ctx=c.getContext('2d');ctx.scale(d,d);
+  if(!generated)return;
+  const {bins,normal,a,b}=generated;
+  const peak=Math.max(...bins),left=42,right=w-42,base=h-26;
+  ctx.font='12px Consolas,monospace';
+  for(const count of [0,Math.round(peak/2),peak]){
+    const y=base-(base-12)*count/peak;
+    ctx.fillStyle='#536963';ctx.fillText(count,0,y+4);
+    ctx.fillStyle='#dce5df';ctx.fillRect(left,y,right-left,1);
+  }
+  const step=(right-left)/bins.length;
+  ctx.fillStyle='#287764';
+  bins.forEach((count,i)=>{const height=(base-12)*count/peak;ctx.fillRect(left+i*step,base-height,step*.90,height);});
+  ctx.fillStyle='#536963';ctx.textAlign='center';
+  for(const u of [0,.5,1])ctx.fillText(fmt(normal?a+(8*u-4)*b:a+(b-a)*u),left+u*(right-left),h-5);
+}
+function output(values,mode,a,b){
+  const bins=new Uint32Array(48), test=new Uint32Array(16),normal=mode==='normal';
+  let mean=0,m2=0;
+  // Accumulate moments in standardized coordinates to avoid overflow with large scales.
+  values.forEach((v,i)=>{
+    const t=normal?(v-a)/b:(v-a)/(b-a);
+    const delta=t-mean; mean+=delta/(i+1);m2+=delta*(t-mean);
+    const fraction=normal?(t+4)/8:t, prob=normal?normalCdf(t):t;
+    bins[Math.min(47,Math.max(0,Math.floor(fraction*48)))]++;
+    test[Math.min(15,Math.max(0,Math.floor(prob*16)))]++;
+  });
+  generated={values,bins,normal,a,b,mode};drawOutput();
+  el('batch').textContent=normal?'本批正态分布 · μ = '+a+'，σ = '+b:'本批连续均匀分布 · ['+a+', '+b+')';
+  const scale=normal?b:b-a;
+  const deviation=values.length>1?fmt(Math.sqrt(m2/(values.length-1))*scale):'—';
+  el('stats').textContent='样本数 '+values.length.toLocaleString()+' · 实测均值 '+fmt(a+mean*scale)+' · 样本标准差 '+deviation;
+  const expected=values.length/16,chi=test.reduce((sum,n)=>sum+(n-expected)**2/expected,0);
+  el('fit').textContent=expected<5?'少于 80 个生成值，暂不判定分布。':'16 个理论等概率区间，χ² = '+chi.toFixed(3)+'（自由度 15，显著性水平 5%）。'+(chi>24.99579014?'本批频数显著偏离指定分布。':'本批频数与指定分布相容。');
+  el('csv').disabled=false;
+}
+el('csv').onclick=()=>{
+  const {values,mode,a,b}=generated;
+  const blob=new Blob(['value\r\n'+values.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download=[mode,a,b,Date.now()].join('_')+'.csv';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+el('settings').onsubmit=async(event)=>{
+  event.preventDefault();
+  if(busy)return;
+  const mode=el('mode').value,a=el('first').valueAsNumber,b=el('second').valueAsNumber;
+  if(mode==='normal'?!(b>0):!(b>a)){el('status').textContent=mode==='normal'?'标准差必须大于 0。':'上限必须大于下限。';return;}
+  const quantity=el('quantity').valueAsNumber;
+  if(!Number.isInteger(quantity)||quantity<1||quantity>1000000){el('status').textContent='生成数量须为 1 至 1,000,000 的整数。';return;}
+  const controls=['ports','capture','refresh','mode','first','second','quantity'];
+  busy=true; for(const id of controls)el(id).disabled=true;
+  const port=el('ports').value;
+  el('status').textContent='正在从 '+port+' 采样…';
+  try {
+    const response=await request(['/generate',port,mode,a,b,quantity].join('/'),{method:'POST',headers:{'X-C6-Sample':'1'}});
+    const frame=await response.arrayBuffer();
+    const rawLength=mode==='normal'?Math.ceil(quantity/2)*8:quantity*4;
+    if(frame.byteLength!==rawLength+quantity*8)throw new Error('样本长度错误');
+    const view=new DataView(frame,rawLength);
+    const values=Array.from({length:quantity},(_,i)=>view.getFloat64(i*8,true));
+    output(values,mode,a,b);display(new Uint8Array(frame,0,rawLength));
+    el('status').textContent=port+' 生成完成 · '+new Date().toLocaleTimeString();
+  } catch(e){el('status').textContent='采集失败：'+e.message+(sample?'。图表保留上次完整样本。':'');}
+  finally{busy=false;for(const id of controls)el(id).disabled=false;}
+};
+el('save').onclick=()=>{const url=URL.createObjectURL(new Blob([sample]));const a=document.createElement('a');a.href=url;a.download='esp32c6-'+Date.now()+'.bin';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+if(window.macSerial) el('refresh').textContent='选择设备';
+el('refresh').onclick=refresh;window.addEventListener('resize',()=>{draw();drawOutput();});draw();refresh();
+</script></html>

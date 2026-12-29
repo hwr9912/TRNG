@@ -1,0 +1,4 @@
+* text=auto
+desktop/macos/launch text eol=lf
+*.ico binary
+*.icns binary

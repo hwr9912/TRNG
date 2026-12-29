@@ -1,0 +1,8 @@
+#!/bin/sh
+page="$(dirname "$0")/../Resources/index.html"
+for browser in 'Google Chrome' 'Microsoft Edge' 'Chromium'; do
+    if /usr/bin/open -a "$browser" "$page" 2>/dev/null; then
+        exit 0
+    fi
+done
+/usr/bin/osascript -e 'display alert "ESP32-C6 随机数采样台" message "请先安装 Google Chrome 或 Microsoft Edge，然后重新打开采样台。"'

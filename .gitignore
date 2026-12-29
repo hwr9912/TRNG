@@ -1,0 +1,19 @@
+# Cargo and package outputs
+target/
+debug/
+/release/
+*.pdb
+*.rs.bk
+
+# Local captures and previous builds
+/local-archive/
+/esp32c6-*.exe
+/COM*-sample.bin
+
+# Editor and operating system files
+.vscode/
+.zed/
+.helix/
+.nvim.lua
+.DS_Store
+__pycache__/
